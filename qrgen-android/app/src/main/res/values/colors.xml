@@ -1,3 +1,4 @@
 <resources>
-    <color name="ic_background">#FFFFFF</color>
+    <color name="ic_background">#742D43</color>
+    <color name="ic_background_blue">#1643BA</color>
 </resources>

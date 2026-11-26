@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import androidx.print.PrintHelper
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
+import com.google.zxing.WriterException
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
@@ -20,7 +21,15 @@ object QrGenerator {
             EncodeHintType.MARGIN to 1,
             EncodeHintType.CHARACTER_SET to "UTF-8",
         )
-        val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+        val writer = QRCodeWriter()
+        val matrix = try {
+            writer.encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
+        } catch (_: WriterException) {
+            writer.encode(
+                content, BarcodeFormat.QR_CODE, sizePx, sizePx,
+                hints + (EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.L),
+            )
+        }
         val w = matrix.width
         val h = matrix.height
         val pixels = IntArray(w * h)
@@ -52,14 +61,18 @@ fun renderReceipt(ticket: Ticket, dateText: String, qr: Bitmap): Bitmap {
     c.drawText("Билет Avtobys. Оплата проезда", cx, 160f, p)
     val side = 700
     val left = (w - side) / 2
-    c.drawBitmap(qr, null, Rect(left, 320, left + side, 320 + side), null)
+    c.drawBitmap(qr, null, Rect(left, 300, left + side, 300 + side), null)
 
-    p.color = Color.BLACK
     p.typeface = Typeface.DEFAULT
     p.textSize = 40f
     c.drawText("Покажите QR-код контроллеру", cx, 1100f, p)
-    c.drawText(dateText, cx, 1170f, p)
-    c.drawText("Сумма 80 ₸", cx, 1240f, p)
+    p.typeface = Typeface.DEFAULT_BOLD
+    p.textSize = 48f
+    c.drawText(ticket.customCaption, cx, 1170f, p)
+    p.typeface = Typeface.DEFAULT
+    p.textSize = 40f
+    c.drawText(dateText, cx, 1240f, p)
+    c.drawText("Сумма ${ticket.amountTenge} ₸", cx, 1310f, p)
     return bmp
 }
 

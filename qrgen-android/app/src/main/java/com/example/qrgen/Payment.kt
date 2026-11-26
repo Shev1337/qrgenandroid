@@ -8,21 +8,18 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 
-data class SavedItem(
-    val id: String = UUID.randomUUID().toString(),
-    val link: String,
-    val caption: String,
-    val title: String = ""
-)
+internal const val RECEIPT_AMOUNT_TENGE = 80
 
 data class Ticket(
     val id: String = UUID.randomUUID().toString().take(8).uppercase(),
-    val issuedAtMillis: Long = System.currentTimeMillis(),
-    val amountTenge: Int = 80,
+    val issuedAtMillis: Long? = System.currentTimeMillis(),
+    val amountTenge: Int = RECEIPT_AMOUNT_TENGE,
     val token: String,
-    val customCaption: String = "КОНТРОЛЛЕРУ №42"
+    val customCaption: String = "КОНТРОЛЛЕРУ №42",
+    val title: String = "",
 )
 
 interface PaymentRepository {
@@ -35,7 +32,6 @@ class FakePaymentRepository : PaymentRepository {
         return Ticket(
             id = id,
             issuedAtMillis = System.currentTimeMillis(),
-            amountTenge = 80,
             token = "https://avtobys.kz/ticket/$id?rnd=${UUID.randomUUID().toString().take(6)}",
             customCaption = "721BG04"
         )
@@ -58,27 +54,30 @@ class TicketViewModel(application: Application) : AndroidViewModel(application) 
     var savedItems: List<SavedItem> by mutableStateOf(loadSavedItems())
         private set
 
-    var pendingMatchItem: SavedItem? by mutableStateOf(null)
-        private set
-
     private fun loadSavedItems(): List<SavedItem> {
         val jsonStr = prefs.getString("saved_items_json", "[]") ?: "[]"
         val list = mutableListOf<SavedItem>()
         try {
             val arr = JSONArray(jsonStr)
             for (i in 0 until arr.length()) {
-                val obj = arr.getJSONObject(i)
+                val obj = arr.optJSONObject(i) ?: continue
+                val link = obj.optString("link")
+                if (link.isBlank()) continue
                 list.add(
                     SavedItem(
                         id = obj.optString("id", UUID.randomUUID().toString()),
-                        link = obj.getString("link"),
+                        link = link,
                         caption = obj.optString("caption", ""),
-                        title = obj.optString("title", "")
+                        title = obj.optString("title", ""),
+                        fromScan = obj.optBoolean("from_scan"),
+                        issuedAtMillis = obj.optLong("issued_at", 0L).takeIf { it > 0 },
+                        qrPayload = obj.optString("payload").takeIf { !obj.isNull("payload") && it.isNotEmpty() },
+                        pinnedAtMillis = obj.optLong("pinned_at", 0L).takeIf { it > 0 },
                     )
                 )
             }
         } catch (_: Exception) {}
-        return list
+        return list.inHistoryOrder()
     }
 
     private fun persistItems(items: List<SavedItem>) {
@@ -89,70 +88,50 @@ class TicketViewModel(application: Application) : AndroidViewModel(application) 
                 put("link", item.link)
                 put("caption", item.caption)
                 put("title", item.title)
+                put("from_scan", item.fromScan)
+                put("issued_at", item.issuedAtMillis)
+                put("payload", item.qrPayload)
+                put("pinned_at", item.pinnedAtMillis)
             }
             arr.put(obj)
         }
         prefs.edit().putString("saved_items_json", arr.toString()).apply()
-        savedItems = items
-    }
-
-    fun saveCurrent(link: String, caption: String, title: String) {
-        if (link.isBlank()) return
-        val newItem = SavedItem(link = link, caption = caption, title = title)
-        val list = savedItems.filter { it.link != link }.toMutableList()
-        list.add(0, newItem) // Свежие сверху
-        persistItems(list)
+        savedItems = items.inHistoryOrder()
     }
 
     fun deleteItem(id: String) {
         persistItems(savedItems.filter { it.id != id })
     }
 
-    fun touchItem(item: SavedItem) {
-        val list = savedItems.filter { it.id != item.id }.toMutableList()
-        list.add(0, item)
-        persistItems(list)
+    fun openSavedItem(item: SavedItem) {
+        showTicket(item)
     }
 
-    fun handleScannedLink(scannedLink: String, currentCaption: String, currentTitle: String, onOpenCard: (String, String, String) -> Unit) {
-        val existing = savedItems.firstOrNull { it.link == scannedLink }
-        if (existing != null) {
-            pendingMatchItem = existing
-        } else {
-            saveCurrent(scannedLink, currentCaption, currentTitle)
-            onOpenCard(scannedLink, currentCaption, currentTitle)
-        }
+    fun repeatSavedItem(item: SavedItem) {
+        saveAndShow(item.copy(caption = item.caption.ifBlank { "721BG04" }.uppercase(Locale.ROOT)).repeated())
     }
 
-    fun acceptPendingMatch(onOpenCard: (String, String, String) -> Unit) {
-        pendingMatchItem?.let { item ->
-            touchItem(item)
-            pendingMatchItem = null
-            onOpenCard(item.link, item.caption, item.title)
-        }
+    fun togglePin(id: String) {
+        persistItems(savedItems.map { if (it.id == id) it.togglePin() else it })
     }
 
-    fun dismissPendingMatch() {
-        pendingMatchItem = null
+    internal fun confirmReceipt(draft: SavedItem) {
+        saveAndShow(draft.copy(issuedAtMillis = System.currentTimeMillis()))
     }
 
-    fun payCustom(link: String, caption: String, title: String = "") {
-        saveCurrent(link, caption, title)
-        val uniqueId = UUID.randomUUID().toString().uppercase()
-        // Делаем каждый раз новый уникальный URL/токен, чтобы QR-код менялся
-        val uniqueToken = if (link.contains("?")) {
-            "$link&ticket_id=$uniqueId"
-        } else {
-            "$link?ticket_id=$uniqueId"
-        }
+    private fun saveAndShow(item: SavedItem) {
+        persistItems(listOf(item) + savedItems)
+        showTicket(item)
+    }
 
+    private fun showTicket(item: SavedItem) {
         state = UiState.Ready(
             Ticket(
-                id = uniqueId.take(8),
-                issuedAtMillis = System.currentTimeMillis(),
-                amountTenge = 80,
-                token = uniqueToken,
-                customCaption = caption.ifBlank { "721BG04" }
+                id = item.id.take(8).uppercase(Locale.ROOT),
+                issuedAtMillis = item.issuedAtMillis,
+                token = item.payload,
+                customCaption = item.caption.ifBlank { "721BG04" }.uppercase(Locale.ROOT),
+                title = item.title,
             )
         )
     }

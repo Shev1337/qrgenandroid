@@ -1,0 +1,53 @@
+package com.example.qrgen
+
+import android.graphics.Bitmap
+import android.graphics.Rect
+import androidx.camera.view.PreviewView
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognizer
+import kotlin.math.roundToInt
+
+/** Extra local OCR pass for a small bus number. Verify the QR again in the same image. */
+internal fun readNumberFromPreview(
+    preview: PreviewView,
+    qr: Rect,
+    payload: String,
+    barcodes: BarcodeScanner,
+    recognizer: TextRecognizer,
+    isActive: () -> Boolean,
+    onResult: (String?) -> Unit,
+): Boolean {
+    val frame = preview.bitmap ?: return false
+    val left = (qr.left - qr.width() * 0.55f).roundToInt().coerceIn(0, frame.width)
+    val right = (qr.right + qr.width() * 0.55f).roundToInt().coerceIn(0, frame.width)
+    val top = (qr.top - qr.height() * 0.20f).roundToInt().coerceIn(0, frame.height)
+    val bottom = (qr.bottom + qr.height() * 1.6f).roundToInt().coerceIn(0, frame.height)
+    if (right <= left || bottom <= top) {
+        frame.recycle()
+        return false
+    }
+
+    val crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
+    if (crop !== frame) frame.recycle()
+    val scale = (170f / qr.width()).coerceIn(1f, 2f)
+    val zoomed = Bitmap.createScaledBitmap(crop, (crop.width * scale).roundToInt(), (crop.height * scale).roundToInt(), true)
+    if (zoomed !== crop) crop.recycle()
+
+    val input = InputImage.fromBitmap(zoomed, 0)
+    barcodes.process(input).onSuccessTask { codes ->
+        val matched = codes.filter { it.rawValue == payload }.mapNotNull { it.boundingBox }.singleOrNull()
+        if (matched == null || !isActive()) {
+            Tasks.forResult<String?>(null)
+        } else {
+            recognizer.process(input).continueWith { result ->
+                if (result.isSuccessful) numberBelowQr(result.result, matched) else null
+            }
+        }
+    }.addOnCompleteListener { result ->
+        zoomed.recycle()
+        onResult(if (result.isSuccessful) result.result else null)
+    }
+    return true
+}

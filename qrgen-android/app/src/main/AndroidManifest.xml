@@ -3,17 +3,33 @@
     <uses-permission android:name="android.permission.CAMERA" />    
     <application
         android:allowBackup="false"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_launcher_blue"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.QRGen">
         <activity
+            android:name=".MainContentActivity"
+            android:exported="false" />
+        <activity-alias
             android:name=".MainActivity"
+            android:targetActivity=".MainContentActivity"
+            android:icon="@mipmap/ic_launcher_blue"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name=".ClassicLauncher"
+            android:targetActivity=".MainContentActivity"
+            android:icon="@mipmap/ic_launcher"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>

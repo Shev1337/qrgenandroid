@@ -6,19 +6,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.annotation.OptIn
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
@@ -36,37 +28,42 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Receipt
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,33 +76,46 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.common.InputImage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
 
-private val Backdrop = Color(0xFFD9DBE0)
-private val Gray = Color(0xFF737373)
-private val Green = Color(0xFF34C759)
-private val Warn = Color(0xFFB00020)
+private val TicketBackdrop = Color(0xFFD9DBE0)
+private val TicketSuccess = Color(0xFF34C759)
+private val TicketHint = Color(0xFF737373)
 
 @Composable
 fun QRGenTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = lightColorScheme(primary = Color.Black, onPrimary = Color.White),
+        colorScheme = lightColorScheme(
+            primary = BrandColors.Coral,
+            onPrimary = Color.White,
+            secondary = BrandColors.Coral,
+            secondaryContainer = BrandColors.Blush,
+            onSecondaryContainer = BrandColors.Ink,
+            background = Color.White,
+            onBackground = BrandColors.Ink,
+            surface = Color.White,
+            onSurface = BrandColors.Ink,
+            surfaceVariant = BrandColors.Paper,
+            onSurfaceVariant = BrandColors.Muted,
+            surfaceContainer = BrandColors.Paper,
+            surfaceContainerHigh = BrandColors.Paper,
+            outline = BrandColors.Outline,
+            outlineVariant = BrandColors.Line,
+            error = BrandColors.Error,
+        ),
         content = content,
     )
 }
@@ -114,97 +124,149 @@ fun QRGenTheme(content: @Composable () -> Unit) {
 fun TicketApp(vm: TicketViewModel = viewModel()) {
     val state = vm.state
     var inputLink by remember { mutableStateOf("https://avtobys.kz") }
-    var inputCaption by remember { mutableStateOf("721BG04") }
+    var inputCaption by remember {
+        mutableStateOf(TextFieldValue(text = "04", selection = TextRange(0)))
+    }
     var inputTitle by remember { mutableStateOf("") }
+    var showServices by rememberSaveable { mutableStateOf(false) }
     var showScanner by remember { mutableStateOf(false) }
+    var pendingReceipt by rememberSaveable(stateSaver = ReceiptDraftSaver) { mutableStateOf<SavedItem?>(null) }
+    var scannedLink by remember { mutableStateOf<String?>(null) }
+    var cameraPermissionDenied by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-
+    var classicAppearance by remember(context) { mutableStateOf(AppAppearance.isClassic(context)) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        hasCameraPermission = granted
+        cameraPermissionDenied = !granted
         if (granted) showScanner = true
+    }
+    val fromScan = scannedLink == inputLink
+    val scannedNumber = if (fromScan) normalizeBusNumber(inputCaption.text) else null
+    val error = if (cameraPermissionDenied) "Для сканирования нужен доступ к камере."
+        else (state as? UiState.Error)?.message
+
+    fun beginScan() {
+        cameraPermissionDenied = false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            showScanner = true
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    fun switchAppearance() {
+        val nextIsClassic = !classicAppearance
+        runCatching { AppAppearance.update(context, nextIsClassic) }
+            .onSuccess { classicAppearance = nextIsClassic }
+            .onFailure {
+                Toast.makeText(context, "Не удалось сменить системную иконку.", Toast.LENGTH_SHORT).show()
+            }
+    }
+
+    BackHandler(enabled = showServices && !showScanner && pendingReceipt == null && state !is UiState.Ready) {
+        showServices = false
+    }
+
+    fun fillFromHistory(item: SavedItem) {
+        inputLink = item.link
+        scannedLink = item.link.takeIf { item.fromScan }
+        inputCaption = TextFieldValue(item.caption, TextRange(item.caption.length))
+        inputTitle = item.title
     }
 
     Box(Modifier.fillMaxSize().background(Color.White)) {
-        HomeScreen(
-            loading = state is UiState.Loading,
-            error = (state as? UiState.Error)?.message,
-            link = inputLink,
-            onLinkChange = { inputLink = it },
-            caption = inputCaption,
-            onCaptionChange = { inputCaption = it },
-            title = inputTitle,
-            onTitleChange = { inputTitle = it },
-            savedItems = vm.savedItems,
-            onPay = { vm.payCustom(inputLink, inputCaption, inputTitle) },
-            onScanClick = {
-                if (hasCameraPermission) {
-                    showScanner = true
-                } else {
-                    permissionLauncher.launch(Manifest.permission.CAMERA)
-                }
-            },
-            onSelectItem = { item ->
-                vm.touchItem(item)
-                inputLink = item.link
-                inputCaption = item.caption
-                inputTitle = item.title
-                vm.payCustom(item.link, item.caption, item.title)
-            },
-            onDeleteItem = { id -> vm.deleteItem(id) }
-        )
+        if (showServices) {
+            HomeScreen(
+                loading = state is UiState.Loading,
+                error = error,
+                onBack = { showServices = false },
+                link = inputLink,
+                onLinkChange = {
+                    inputLink = it
+                    scannedLink = null
+                },
+                caption = inputCaption,
+                onCaptionChange = { inputCaption = it },
+                title = inputTitle,
+                onTitleChange = { inputTitle = it },
+                savedItems = vm.savedItems,
+                canGenerate = inputLink.isNotBlank() && (!fromScan || scannedNumber != null),
+                onReview = {
+                    pendingReceipt = SavedItem(
+                        link = inputLink,
+                        caption = (scannedNumber ?: inputCaption.text).ifBlank { "721BG04" }.uppercase(Locale.ROOT),
+                        title = inputTitle,
+                        fromScan = fromScan,
+                    ).repeated()
+                },
+                onScanClick = ::beginScan,
+                onSelectItem = { item ->
+                    fillFromHistory(item)
+                    vm.openSavedItem(item)
+                },
+                onRepeatItem = { item ->
+                    fillFromHistory(item)
+                    vm.repeatSavedItem(item)
+                },
+                onTogglePin = vm::togglePin,
+                onDeleteItem = vm::deleteItem,
+            )
+        } else if (classicAppearance) {
+            StartScreen(
+                onScan = ::beginScan,
+                onServices = { showServices = true },
+                error = error,
+                onSwitchAppearance = ::switchAppearance,
+            )
+        } else {
+            BlueStartScreen(
+                onScan = ::beginScan,
+                onServices = { showServices = true },
+                onHistory = { showServices = true },
+                error = error,
+                onSwitchAppearance = ::switchAppearance,
+            )
+        }
 
         if (state is UiState.Ready) {
-            TicketOverlay(ticket = state.ticket, onClose = vm::close)
+            TicketOverlay(ticket = state.ticket, classic = classicAppearance, onClose = vm::close)
         }
 
         if (showScanner) {
             ScannerView(
-                onScanResult = { scanned ->
+                onScanResult = { payload, number ->
                     showScanner = false
-                    vm.handleScannedLink(scanned, inputCaption, inputTitle) { link, cap, ttl ->
-                        inputLink = link
-                        inputCaption = cap
-                        inputTitle = ttl
-                        vm.payCustom(link, cap, ttl)
-                    }
+                    pendingReceipt = SavedItem(
+                        link = payload,
+                        caption = number.orEmpty(),
+                        title = inputTitle,
+                        fromScan = true,
+                    ).repeated()
                 },
                 onClose = { showScanner = false }
             )
         }
 
-        vm.pendingMatchItem?.let { matchItem ->
-            AlertDialog(
-                onDismissRequest = { vm.dismissPendingMatch() },
-                title = { Text("Найден сохранённый QR-код") },
-                text = {
-                    val displayCaption = matchItem.caption.ifBlank { matchItem.title.ifBlank { "Без подписи" } }
-                    Text("Применить сохранённую подпись:\n«$displayCaption»?")
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        inputLink = matchItem.link
-                        inputCaption = matchItem.caption
-                        inputTitle = matchItem.title
-                        vm.acceptPendingMatch { link, cap, ttl ->
-                            vm.payCustom(link, cap, ttl)
-                        }
-                    }) {
-                        Text("Использовать", color = Color.Black)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { vm.dismissPendingMatch() }) {
-                        Text("Отмена", color = Color.Gray)
-                    }
+        pendingReceipt?.let { draft ->
+            val rescan: (() -> Unit)? = if (draft.fromScan) {
+                {
+                    pendingReceipt = null
+                    showScanner = true
                 }
+            } else null
+            ReceiptConfirmation(
+                draft = draft,
+                onDismiss = { pendingReceipt = null },
+                onRescan = rescan,
+                onConfirm = { confirmed ->
+                    if (pendingReceipt?.id == confirmed.id) {
+                        pendingReceipt = null
+                        fillFromHistory(confirmed)
+                        vm.confirmReceipt(confirmed)
+                    }
+                },
             )
         }
     }
@@ -214,16 +276,20 @@ fun TicketApp(vm: TicketViewModel = viewModel()) {
 private fun HomeScreen(
     loading: Boolean,
     error: String?,
+    onBack: () -> Unit,
     link: String,
     onLinkChange: (String) -> Unit,
-    caption: String,
-    onCaptionChange: (String) -> Unit,
+    caption: TextFieldValue,
+    onCaptionChange: (TextFieldValue) -> Unit,
     title: String,
     onTitleChange: (String) -> Unit,
     savedItems: List<SavedItem>,
-    onPay: () -> Unit,
+    canGenerate: Boolean,
+    onReview: () -> Unit,
     onScanClick: () -> Unit,
     onSelectItem: (SavedItem) -> Unit,
+    onRepeatItem: (SavedItem) -> Unit,
+    onTogglePin: (String) -> Unit,
     onDeleteItem: (String) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
@@ -236,230 +302,211 @@ private fun HomeScreen(
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            "Генератор билетов",
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.Black,
-            modifier = Modifier.padding(top = 16.dp),
-        )
-
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.padding(top = 10.dp),
         ) {
-            OutlinedTextField(
-                value = link,
-                onValueChange = onLinkChange,
-                label = { Text("Ссылка / Данные для QR-кода") },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(14.dp),
-                singleLine = true
-            )
-
-            IconButton(
-                onClick = {
-                    focusManager.clearFocus()
-                    keyboardController?.hide()
-                    onScanClick()
-                },
-                modifier = Modifier
-                    .size(56.dp)
-                    .background(Color(0xFFF2F2F7), RoundedCornerShape(14.dp))
-            ) {
-                Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR", tint = Color.Black)
-            }
-        }
-
-        OutlinedTextField(
-            value = title,
-            onValueChange = onTitleChange,
-            label = { Text("Текст сверху (необязательно)") },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            singleLine = true
-        )
-
-        OutlinedTextField(
-            value = caption,
-            onValueChange = onCaptionChange,
-            label = { Text("Подпись под QR-кодом") },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            singleLine = true
-        )
-
-        Button(
-            onClick = {
+            IconButton(onClick = {
                 focusManager.clearFocus()
                 keyboardController?.hide()
-                onPay()
-            },
-            enabled = !loading && link.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color.Black,
-                contentColor = Color.White,
-                disabledContainerColor = Color(0xFFBFBFBF),
-            ),
-        ) {
-            if (loading) {
-                CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-            } else {
-                Text("Сформировать билет", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                onBack()
+            }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "На главный экран", tint = BrandColors.Coral)
             }
+            Text(
+                "Генератор билетов",
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                color = BrandColors.Ink,
+                modifier = Modifier.weight(1f),
+            )
         }
-        if (error != null) Text(error, color = Warn, fontSize = 14.sp)
 
         if (savedItems.isNotEmpty()) {
-            Text("Сохранённые", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(top = 4.dp))
+            Text("История чеков", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = BrandColors.Ink, modifier = Modifier.padding(top = 4.dp))
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 items(savedItems, key = { it.id }) { item ->
-                    SavedRow(item = item, onClick = { onSelectItem(item) }, onDelete = { onDeleteItem(item.id) })
+                    SavedRow(
+                        item = item,
+                        onOpen = { onSelectItem(item) },
+                        onRepeat = { onRepeatItem(item) },
+                        onTogglePin = { onTogglePin(item.id) },
+                        onDelete = { onDeleteItem(item.id) },
+                    )
                 }
             }
         } else {
             Spacer(Modifier.weight(1f))
         }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = link,
+                    onValueChange = onLinkChange,
+                    label = { Text("Ссылка / данные QR-кода") },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(14.dp),
+                    singleLine = true
+                )
+
+                IconButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        keyboardController?.hide()
+                        onScanClick()
+                    },
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(BrandColors.Blush, RoundedCornerShape(14.dp))
+                ) {
+                    Icon(Icons.Filled.QrCodeScanner, contentDescription = "Сканировать QR", tint = BrandColors.Coral)
+                }
+            }
+
+            OutlinedTextField(
+                value = caption,
+                onValueChange = onCaptionChange,
+                label = { Text("Номер автобуса") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = onTitleChange,
+                label = { Text("Текст сверху (необязательно)") },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true
+            )
+
+            Button(
+                onClick = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    onReview()
+                },
+                enabled = !loading && canGenerate,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = BrandColors.Coral,
+                    contentColor = Color.White,
+                    disabledContainerColor = BrandColors.Disabled,
+                ),
+            ) {
+                if (loading) {
+                    CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                } else {
+                    Text("Сформировать билет", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            if (error != null) Text(error, color = BrandColors.Error, fontSize = 14.sp)
+        }
     }
 }
 
 @Composable
-private fun SavedRow(item: SavedItem, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun SavedRow(
+    item: SavedItem,
+    onOpen: () -> Unit,
+    onRepeat: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var showActions by remember { mutableStateOf(false) }
     val primary = item.caption.ifBlank { item.title.ifBlank { item.link } }
+    val date = remember(item.issuedAtMillis) { formatTicketDate(item.issuedAtMillis) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFFF2F2F7))
-            .clickable(onClick = onClick)
+            .background(BrandColors.Blush)
+            .clickable(onClick = onOpen, onClickLabel = "Открыть чек")
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(primary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (item.pinnedAtMillis != null) {
+                    Icon(Icons.Filled.PushPin, contentDescription = "Закреплён", tint = BrandColors.Muted, modifier = Modifier.size(15.dp))
+                }
+                Text(primary, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = BrandColors.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(date, fontSize = 12.sp, color = BrandColors.Muted)
             if (primary != item.link) {
-                Text(item.link, fontSize = 12.sp, color = Gray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.link, fontSize = 12.sp, color = BrandColors.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Filled.Delete, contentDescription = "Удалить", tint = Gray, modifier = Modifier.size(18.sp.value.dp))
+        Box {
+            IconButton(onClick = { showActions = true }) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "Действия с чеком", tint = BrandColors.Muted)
+            }
+            DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                DropdownMenuItem(text = { Text("Открыть оригинал") }, onClick = { showActions = false; onOpen() })
+                DropdownMenuItem(text = { Text("Повторить с текущим временем") }, onClick = { showActions = false; onRepeat() })
+                DropdownMenuItem(
+                    text = { Text(if (item.pinnedAtMillis == null) "Закрепить" else "Открепить") },
+                    onClick = { showActions = false; onTogglePin() },
+                )
+                DropdownMenuItem(text = { Text("Удалить") }, onClick = { showActions = false; onDelete() })
+            }
         }
     }
+}
+
+private fun formatTicketDate(millis: Long?): String {
+    if (millis == null) return "Дата создания не сохранена"
+    return SimpleDateFormat("d MMMM yyyy HH:mm", Locale("ru", "RU")).format(Date(millis))
 }
 
 @Composable
-private fun ScannerView(onScanResult: (String) -> Unit, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var scanned by remember { mutableStateOf(false) }
-
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { ctx ->
-                PreviewView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-            },
-            modifier = Modifier.fillMaxSize(),
-            update = { previewView ->
-                val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
-                cameraProviderFuture.addListener({
-                    val cameraProvider = cameraProviderFuture.get()
-                    val preview = Preview.Builder().build().also {
-                        it.setSurfaceProvider(previewView.surfaceProvider)
-                    }
-
-                    val imageAnalyzer = ImageAnalysis.Builder()
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                        .also { analysis ->
-                            analysis.setAnalyzer(Executors.newSingleThreadExecutor()) { imageProxy ->
-                                processImageProxy(imageProxy) { resultText ->
-                                    if (!scanned) {
-                                        scanned = true
-                                        onScanResult(resultText)
-                                    }
-                                }
-                            }
-                        }
-
-                    try {
-                        cameraProvider.unbindAll()
-                        cameraProvider.bindToLifecycle(
-                            lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview,
-                            imageAnalyzer
-                        )
-                    } catch (_: Exception) {}
-                }, ContextCompat.getMainExecutor(context))
-            }
-        )
-
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(16.dp)
-                .align(Alignment.TopEnd)
-                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
-        ) {
-            Icon(Icons.Filled.Close, contentDescription = "Закрыть сканер", tint = Color.White)
-        }
-    }
-}
-
-@OptIn(ExperimentalGetImage::class)
-private fun processImageProxy(imageProxy: ImageProxy, onDetected: (String) -> Unit) {
-    val mediaImage = imageProxy.image
-    if (mediaImage != null) {
-        val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-        val scanner = BarcodeScanning.getClient()
-        scanner.process(image)
-            .addOnSuccessListener { barcodes ->
-                for (barcode in barcodes) {
-                    barcode.rawValue?.let { value ->
-                        onDetected(value)
-                        return@addOnSuccessListener
-                    }
-                }
-            }
-            .addOnFailureListener {}
-            .addOnCompleteListener {
-                imageProxy.close()
-            }
-    } else {
-        imageProxy.close()
-    }
-}
-
-@Composable
-private fun TicketOverlay(ticket: Ticket, onClose: () -> Unit) {
+private fun TicketOverlay(ticket: Ticket, classic: Boolean, onClose: () -> Unit) {
     MaxBrightnessEffect()
     BackHandler(onBack = onClose)
 
     val context = LocalContext.current
     val qrBitmap = remember(ticket.token) { QrGenerator.create(ticket.token) }
     val qrImage: ImageBitmap = remember(qrBitmap) { qrBitmap.asImageBitmap() }
-    val dateText = remember(ticket.issuedAtMillis) {
-        SimpleDateFormat("d MMMM yyyy HH:mm", Locale("ru", "RU")).format(Date(ticket.issuedAtMillis))
+    val dateText = remember(ticket.issuedAtMillis) { formatTicketDate(ticket.issuedAtMillis) }
+
+    val printTicket = { printReceipt(context, ticket, dateText, qrBitmap) }
+    val shareTicket = {
+        val label = if (classic) "Билет Avtobys" else "Чек QRArest"
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, "$label №${ticket.id}: ${ticket.token}")
+        }
+        context.startActivity(Intent.createChooser(send, null))
+    }
+
+    if (!classic) {
+        BlueReceipt(ticket, qrImage, dateText, onClose, printTicket, shareTicket)
+        return
     }
 
     var expanded by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var dragOffset by remember { mutableStateOf(0f) }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Backdrop)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(TicketBackdrop)) {
         val full = maxHeight
         val width = maxWidth
         val collapsedH = full * 0.8f
@@ -479,7 +526,7 @@ private fun TicketOverlay(ticket: Ticket, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text("Билет Avtobys. Оплата проезда", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
-            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Green, modifier = Modifier.size(60.dp))
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = TicketSuccess, modifier = Modifier.size(60.dp))
             Text("Ваш платеж принят", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color.Black)
         }
 
@@ -526,7 +573,7 @@ private fun TicketOverlay(ticket: Ticket, onClose: () -> Unit) {
 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Покажите QR-код контроллеру",
+                    ticket.title.ifBlank { "Покажите QR-код контроллеру" },
                     fontSize = lerp(16.sp, 20.sp, t),
                     fontWeight = FontWeight.Bold,
                     color = Color.Black,
@@ -550,7 +597,7 @@ private fun TicketOverlay(ticket: Ticket, onClose: () -> Unit) {
             Text(
                 text = "Покажите QR-код контроллеру",
                 fontSize = lerp(12.sp, 14.sp, t),
-                color = Gray,
+                color = TicketHint,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 16.dp),
             )
@@ -579,16 +626,8 @@ private fun TicketOverlay(ticket: Ticket, onClose: () -> Unit) {
                 Modifier.fillMaxWidth().padding(bottom = 24.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                ActionButton(Icons.Outlined.Receipt, "Квитанция") {
-                    printReceipt(context, ticket, dateText, qrBitmap)
-                }
-                ActionButton(Icons.Filled.Share, "Поделиться") {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, "Билет Avtobys №${ticket.id}: ${ticket.token}")
-                    }
-                    context.startActivity(Intent.createChooser(send, null))
-                }
+                ActionButton(Icons.Outlined.Receipt, "Квитанция", printTicket)
+                ActionButton(Icons.Filled.Share, "Поделиться", shareTicket)
             }
         }
     }
