@@ -166,18 +166,18 @@ internal fun ScannerView(
             }
 
             if (target == null || printedNumber != null) return@MlKitAnalyzer
-            if (now >= nextAutoZoomAtMillis && zoomForSmallQr(controller, target.bounds, width, height)) {
-                nextAutoZoomAtMillis = now + 850
-                nextRecoveryAt = maxOf(nextRecoveryAt, now + 550)
+            if (now >= nextAutoZoomAtMillis && adjustZoomForQr(controller, target.bounds, width, height)) {
+                nextAutoZoomAtMillis = now + 650
+                nextRecoveryAt = maxOf(nextRecoveryAt, now + 350)
             }
             if (now >= nextFocusAt) {
                 nextFocusAt = now + 2_400
-                focusOnCode(controller, preview, target.bounds, payload != null)
+                focusOnCode(controller, preview, target.bounds)
             }
-            if (payload != null && !recoveryInFlight && recoveryAttempts < 4 && now >= nextRecoveryAt && now - targetSince >= 900 &&
+            if (payload != null && !recoveryInFlight && recoveryAttempts < 6 && now >= nextRecoveryAt && now - targetSince >= 450 &&
                 preview.previewStreamState.value == PreviewView.StreamState.STREAMING
             ) {
-                nextRecoveryAt = now + 1_800
+                nextRecoveryAt = now + 900
                 recoveryInFlight = readNumberFromPreview(
                     preview, target.bounds, payload, barcodeScanner, textRecognizer,
                     isActive = {
@@ -316,10 +316,13 @@ internal fun ScannerView(
 
 private data class DetectedQr(val payload: String?, val bounds: PixelRect)
 
-private fun focusOnCode(controller: LifecycleCameraController, preview: PreviewView, qr: PixelRect, decoded: Boolean) {
+private fun focusOnCode(controller: LifecycleCameraController, preview: PreviewView, qr: PixelRect) {
     val camera = controller.cameraControl ?: return
-    val centerY = if (decoded) qr.bottom + qr.height() * 0.25f else qr.exactCenterY()
-    val point = preview.meteringPointFactory.createPoint(qr.exactCenterX(), centerY.coerceIn(0f, preview.height.toFloat()), 0.18f)
+    val point = preview.meteringPointFactory.createPoint(
+        qr.exactCenterX(),
+        qr.exactCenterY().coerceIn(0f, preview.height.toFloat()),
+        0.22f,
+    )
     val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
         .setAutoCancelDuration(2, TimeUnit.SECONDS)
         .build()
@@ -328,7 +331,7 @@ private fun focusOnCode(controller: LifecycleCameraController, preview: PreviewV
     }
 }
 
-private fun zoomForSmallQr(
+private fun adjustZoomForQr(
     controller: LifecycleCameraController,
     qr: PixelRect,
     width: Float,
@@ -336,18 +339,22 @@ private fun zoomForSmallQr(
 ): Boolean {
     val zoom = controller.zoomState.value ?: return false
     val qrSize = maxOf(qr.width(), qr.height()).toFloat()
-    val desiredSize = minOf(width, height) * 0.39f
+    val desiredSize = minOf(width, height) * 0.42f
     // Zoom is centered on the camera. Leave room below the QR for the printed number.
     val horizontalExtent = abs(qr.exactCenterX() - width / 2) + qrSize * 0.8f
     val verticalExtent = maxOf(abs(qr.top - height / 2), abs(qr.bottom + qrSize - height / 2))
-    val step = minOf(
-        desiredSize / qrSize,
-        width * 0.48f / horizontalExtent,
-        height * 0.48f / verticalExtent,
-        minOf(zoom.maxZoomRatio, 3.2f) / zoom.zoomRatio,
+    val sizeStep = desiredSize / qrSize
+    val safeStep = minOf(
+        width * 0.50f / horizontalExtent,
+        height * 0.50f / verticalExtent,
     )
-    if (step < 1.15f) return false
-    controller.setZoomRatio(zoom.zoomRatio * step)
+    val step = if (sizeStep >= 1f) {
+        minOf(sizeStep, safeStep, minOf(zoom.maxZoomRatio, 3.2f) / zoom.zoomRatio)
+    } else {
+        sizeStep.coerceAtLeast(zoom.minZoomRatio / zoom.zoomRatio)
+    }
+    if (abs(step - 1f) < 0.08f) return false
+    controller.setZoomRatio((zoom.zoomRatio * step).coerceIn(zoom.minZoomRatio, minOf(zoom.maxZoomRatio, 3.2f)))
     return true
 }
 
@@ -359,7 +366,7 @@ internal fun numberBelowQr(text: RecognizedText?, qr: PixelRect): String? =
             val box = line.boundingBox ?: return@mapNotNull null
             val distanceBelow = box.exactCenterY() - qr.bottom
             val distanceAcross = abs(qr.exactCenterX() - box.exactCenterX())
-            if (distanceBelow <= 0 || distanceBelow > qr.height() * 1.45f || distanceAcross > qr.width() * 0.90f) {
+            if (distanceBelow <= 0 || distanceBelow > qr.height() * 2.20f || distanceAcross > qr.width() * 1.20f) {
                 return@mapNotNull null
             }
             findBusNumber(line.text)?.let { it to (distanceBelow + distanceAcross) }

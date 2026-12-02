@@ -20,10 +20,14 @@ internal fun readNumberFromPreview(
     onResult: (String?) -> Unit,
 ): Boolean {
     val frame = preview.bitmap ?: return false
-    val left = (qr.left - qr.width() * 0.55f).roundToInt().coerceIn(0, frame.width)
-    val right = (qr.right + qr.width() * 0.55f).roundToInt().coerceIn(0, frame.width)
-    val top = (qr.top - qr.height() * 0.20f).roundToInt().coerceIn(0, frame.height)
-    val bottom = (qr.bottom + qr.height() * 1.6f).roundToInt().coerceIn(0, frame.height)
+    val viewWidth = preview.width.coerceAtLeast(1).toFloat()
+    val viewHeight = preview.height.coerceAtLeast(1).toFloat()
+    val scaleX = frame.width / viewWidth
+    val scaleY = frame.height / viewHeight
+    val left = ((qr.left - qr.width() * 0.65f) * scaleX).roundToInt().coerceIn(0, frame.width)
+    val right = ((qr.right + qr.width() * 0.65f) * scaleX).roundToInt().coerceIn(0, frame.width)
+    val top = ((qr.top - qr.height() * 0.25f) * scaleY).roundToInt().coerceIn(0, frame.height)
+    val bottom = ((qr.bottom + qr.height() * 2.25f) * scaleY).roundToInt().coerceIn(0, frame.height)
     if (right <= left || bottom <= top) {
         frame.recycle()
         return false
@@ -31,7 +35,8 @@ internal fun readNumberFromPreview(
 
     val crop = Bitmap.createBitmap(frame, left, top, right - left, bottom - top)
     if (crop !== frame) frame.recycle()
-    val scale = (170f / qr.width()).coerceIn(1f, 2f)
+    val scaledQrWidth = qr.width() * scaleX
+    val scale = (220f / scaledQrWidth).coerceIn(1f, 2.8f)
     val zoomed = Bitmap.createScaledBitmap(crop, (crop.width * scale).roundToInt(), (crop.height * scale).roundToInt(), true)
     if (zoomed !== crop) crop.recycle()
 

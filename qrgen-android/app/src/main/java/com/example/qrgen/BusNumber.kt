@@ -29,12 +29,13 @@ internal class ScanNumberConsensus {
     fun isStable(payload: String, number: String, timestampMillis: Long): Boolean {
         val reading = payload to number
         matchingFrames = if (reading == lastReading && timestampMillis - lastReadAtMillis <= 1_500) {
+            if (timestampMillis - lastReadAtMillis < 80) return false
             matchingFrames + 1
         } else {
             1
         }
         lastReading = reading
         lastReadAtMillis = timestampMillis
-        return matchingFrames >= 3
+        return matchingFrames >= 2
     }
 }

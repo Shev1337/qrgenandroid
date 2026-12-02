@@ -11,7 +11,7 @@ android {
         applicationId = "com.example.qrgen"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
+        versionCode = 11
         versionName = "1.1-demo"
     }
 
